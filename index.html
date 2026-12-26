@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Dues">
+<meta name="theme-color" content="#0f172a">
+<title>Dues</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --text:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; --red:#f87171; --amber:#fbbf24; --green:#4ade80; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,system-ui,sans-serif; padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 24px); }
+  h1 { font-size:15px; font-weight:500; color:var(--muted); margin:20px 0 4px; text-transform:uppercase; letter-spacing:.08em; }
+  .total { font-size:44px; font-weight:700; margin:0; }
+  .sub { color:var(--muted); font-size:14px; margin:4px 0 20px; }
+  .card { background:var(--card); border-radius:14px; padding:14px 16px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .card.paid { opacity:.45; }
+  .name { font-size:17px; font-weight:600; }
+  .meta { font-size:13px; color:var(--muted); margin-top:2px; }
+  .amt { font-size:18px; font-weight:600; text-align:right; }
+  .tag { font-size:12px; margin-top:2px; text-align:right; }
+  .overdue { color:var(--red); } .soon { color:var(--amber); } .ok { color:var(--green); }
+  .actions { display:flex; gap:8px; margin-top:8px; }
+  button { background:#334155; color:var(--text); border:0; border-radius:8px; padding:6px 10px; font-size:13px; }
+  button.primary { background:var(--accent); color:#0f172a; font-weight:600; }
+  form { background:var(--card); border-radius:14px; padding:14px; margin:20px 0; display:grid; gap:10px; }
+  input { background:var(--bg); color:var(--text); border:1px solid #334155; border-radius:8px; padding:12px; font-size:16px; width:100%; }
+  .row { display:flex; gap:10px; } .row input { flex:1; }
+  .foot { display:flex; gap:10px; margin-top:24px; }
+  .foot button { flex:1; padding:10px; }
+  .empty { color:var(--muted); text-align:center; padding:30px 0; }
+  .section { color:var(--muted); font-size:13px; margin:18px 0 8px; }
+</style>
+</head>
+<body>
+
+<h1 id="monthLabel"></h1>
+<p class="total" id="total">₹0</p>
+<p class="sub" id="sub"></p>
+
+<div id="list"></div>
+
+<form id="form">
+  <input id="name" placeholder="Loan name (e.g. Car loan)" required>
+  <div class="row">
+    <input id="amount" type="number" inputmode="decimal" placeholder="Amount ₹" required>
+    <input id="day" type="number" inputmode="numeric" min="1" max="31" placeholder="Due day (1-31)" required>
+  </div>
+  <button class="primary" type="submit" id="saveBtn">Add loan</button>
+</form>
+
+<div class="foot">
+  <button id="exportBtn">Export backup</button>
+  <button id="importBtn">Import backup</button>
+</div>
+<input type="file" id="file" accept="application/json" hidden>
+
+<script>
+const KEY = 'dues.loans.v1';
+const PAID_KEY = 'dues.paid.v1';
+const fmt = n => '₹' + Number(n).toLocaleString('en-IN', {maximumFractionDigits:2});
+const load = k => { try { return JSON.parse(localStorage.getItem(k)) || (k===KEY ? [] : {}); } catch { return k===KEY ? [] : {}; } };
+const save = (k,v) => localStorage.setItem(k, JSON.stringify(v));
+
+let loans = load(KEY);
+let paid = load(PAID_KEY);
+let editingId = null;
+
+const name = document.getElementById('name');
+const monthKey = d => d.getFullYear() + '-' + (d.getMonth()+1);
+const daysIn = (y,m) => new Date(y, m+1, 0).getDate();
+
+function render() {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const y = today.getFullYear(), m = today.getMonth();
+  const mk = monthKey(today);
+
+  document.getElementById('monthLabel').textContent =
+    today.toLocaleDateString('en-IN', {month:'long', year:'numeric'}) + ' · you owe';
+
+  const items = loans.map(l => {
+    const dueDay = Math.min(l.day, daysIn(y,m));
+    const due = new Date(y, m, dueDay);
+    const diff = Math.round((due - today) / 86400000);
+    const isPaid = !!(paid[mk] && paid[mk][l.id]);
+    return {...l, due, diff, isPaid};
+  }).sort((a,b) => a.due - b.due);
+
+  const pending = items.filter(i => !i.isPaid);
+  const total = pending.reduce((s,i) => s + Number(i.amount), 0);
+  const overdue = pending.filter(i => i.diff < 0);
+  const overdueTotal = overdue.reduce((s,i) => s + Number(i.amount), 0);
+
+  document.getElementById('total').textContent = fmt(total);
+  document.getElementById('sub').textContent = pending.length
+    ? pending.length + ' pending' + (overdue.length ? ' · ' + fmt(overdueTotal) + ' overdue' : '')
+    : (items.length ? 'All paid for this month 🎉' : 'Add your first loan below');
+
+  const list = document.getElementById('list');
+  list.innerHTML = '';
+  if (!items.length) { list.innerHTML = '<div class="empty">No loans yet</div>'; return; }
+
+  items.forEach(i => {
+    let tag, cls;
+    if (i.isPaid) { tag = 'Paid'; cls = 'ok'; }
+    else if (i.diff < 0) { tag = Math.abs(i.diff) + (Math.abs(i.diff)===1?' day':' days') + ' overdue'; cls = 'overdue'; }
+    else if (i.diff === 0) { tag = 'Due today'; cls = 'overdue'; }
+    else if (i.diff <= 5) { tag = i.diff + (i.diff===1?' day':' days') + ' left'; cls = 'soon'; }
+    else { tag = i.diff + ' days left'; cls = 'ok'; }
+
+    const el = document.createElement('div');
+    el.className = 'card' + (i.isPaid ? ' paid' : '');
+    el.innerHTML = `
+      <div>
+        <div class="name"></div>
+        <div class="meta">Due ${i.due.toLocaleDateString('en-IN',{day:'numeric',month:'short'})}</div>
+        <div class="actions">
+          <button data-a="paid">${i.isPaid ? 'Undo paid' : 'Mark paid'}</button>
+          <button data-a="edit">Edit</button>
+          <button data-a="del">Delete</button>
+        </div>
+      </div>
+      <div><div class="amt">${fmt(i.amount)}</div><div class="tag ${cls}">${tag}</div></div>`;
+    el.querySelector('.name').textContent = i.name;
+    el.querySelector('[data-a=paid]').onclick = () => togglePaid(i.id, mk);
+    el.querySelector('[data-a=edit]').onclick = () => startEdit(i.id);
+    el.querySelector('[data-a=del]').onclick = () => del(i.id);
+    list.appendChild(el);
+  });
+}
+
+function togglePaid(id, mk) {
+  paid[mk] = paid[mk] || {};
+  if (paid[mk][id]) delete paid[mk][id]; else paid[mk][id] = true;
+  // keep only the last few months
+  Object.keys(paid).slice(0,-6).forEach(k => delete paid[k]);
+  save(PAID_KEY, paid); render();
+}
+
+function startEdit(id) {
+  const l = loans.find(x => x.id === id);
+  editingId = id;
+  name.value = l.name; amount.value = l.amount; day.value = l.day;
+  saveBtn.textContent = 'Save changes';
+  name.scrollIntoView({behavior:'smooth', block:'center'});
+}
+
+function del(id) {
+  if (!confirm('Delete this loan?')) return;
+  loans = loans.filter(l => l.id !== id);
+  save(KEY, loans); render();
+}
+
+form.onsubmit = e => {
+  e.preventDefault();
+  const rec = { name: name.value.trim(), amount: parseFloat(amount.value), day: Math.max(1, Math.min(31, parseInt(day.value))) };
+  if (editingId) {
+    loans = loans.map(l => l.id === editingId ? {...l, ...rec} : l);
+    editingId = null; saveBtn.textContent = 'Add loan';
+  } else {
+    loans.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2,6), ...rec });
+  }
+  save(KEY, loans); form.reset(); render();
+};
+
+exportBtn.onclick = () => {
+  const blob = new Blob([JSON.stringify({loans, paid}, null, 2)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'dues-backup.json';
+  a.click();
+};
+importBtn.onclick = () => file.click();
+file.onchange = async () => {
+  try {
+    const data = JSON.parse(await file.files[0].text());
+    if (!Array.isArray(data.loans)) throw 0;
+    loans = data.loans; paid = data.paid || {};
+    save(KEY, loans); save(PAID_KEY, paid); render();
+  } catch { alert('That file does not look like a valid backup.'); }
+  file.value = '';
+};
+
+// Refresh whenever the app is reopened or comes back to the foreground
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+window.addEventListener('pageshow', render);
+render();
+</script>
+</body>
+</html>
