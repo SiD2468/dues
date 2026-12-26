@@ -54,10 +54,13 @@ header{background:linear-gradient(135deg,#3730a3,#8b2fc9)}
 </header>
 <section class="box" style="margin-top:14px"><h2>Safe to spend</h2><p class="big" id="safe"></p><p id="daily"></p>
 <button id="inc">Set monthly income</button> <button id="spend" class="on">Log a spend</button><div id="spends"></div></section>
+<section class="box"><h2>Savings (not for spending)</h2><p class="big paid" id="saved"></p><p id="savedMonth"></p>
+<button id="addSave" class="on">Add savings</button><div id="saves"></div></section>
 <section class="box flex"><div class="pie" id="pie"></div><div id="legend"></div></section>
 <section class="box"><h2>Next 6 months of dues</h2><div class="cols" id="cols"></div></section>
 <section class="box"><h2>Before you take a new EMI</h2><label>Monthly EMI you are considering (₹)<input id="test" type="number" inputmode="decimal"></label><div id="verdict"></div></section>
 <nav class="chips" id="chips"></nav>
+<p style="text-align:right;margin:0 0 10px"><button id="payAll">Mark all paid</button></p>
 <main id="list"></main>
 <div class="foot"><button id="exp">Export backup</button><button id="imp">Import backup</button></div>
 <input type="file" id="file" accept=".json" hidden>
@@ -145,6 +148,12 @@ $('list').onclick=e=>{
   if(a==='del'&&confirm('Delete this loan?')){loans=loans.filter(l=>l.id!==id);save();render()}
 };
 $('add').onclick=()=>form();
+$('payAll').onclick=()=>{
+  const k=key(),todo=loans.filter(l=>(!l.months||nowIdx()-l.start<l.months)&&!paid[k]?.[l.id]);
+  if(!todo.length)return alert('Nothing is pending this month.');
+  if(!confirm('Mark '+todo.length+' loans ('+rs(sum(todo))+') as paid for this month?'))return;
+  paid[k]=paid[k]||{};todo.forEach(l=>paid[k][l.id]=true);save();render();
+};
 $('cancel').onclick=()=>$('dlg').close();
 $('form').onsubmit=e=>{
   e.preventDefault();
@@ -172,11 +181,15 @@ let money=read('dues.money.v1',{income:0,spends:[]});
 function keep(){localStorage.setItem('dues.money.v1',JSON.stringify(money))}
 function extra(active){
   const d=new Date(),mine=money.spends.filter(s=>s.m===key()),spent=mine.reduce((t,s)=>t+s.a,0);
-  const emi=sum(active),safe=money.income-emi-spent,days=new Date(d.getFullYear(),d.getMonth()+1,0).getDate()-d.getDate()+1;
+  const emi=sum(active),kept=(money.savings||[]).filter(s=>s.m===key()).reduce((t,s)=>t+s.a,0),safe=money.income-emi-spent-kept,days=new Date(d.getFullYear(),d.getMonth()+1,0).getDate()-d.getDate()+1;
   $('safe').textContent=money.income?rs(safe):'Set your income';
   $('safe').className='big '+(safe<0&&money.income?'late':'');
   $('daily').textContent=!money.income?'Then see what is left after dues and spending.':safe>0?'About '+rs(safe/days)+' a day until month end':'You are over for this month. Hold off on extras.';
   $('spends').innerHTML=mine.slice(-5).reverse().map(s=>`<div class="line"><span>${esc(s.n)} ${rs(s.a)}</span><button data-t="${Number(s.t)}">Remove</button></div>`).join('');
+  const all=money.savings||[];
+  $('saved').textContent=rs(all.reduce((t,s)=>t+s.a,0));
+  $('savedMonth').textContent=rs(kept)+' added this month';
+  $('saves').innerHTML=all.slice(-5).reverse().map(s=>`<div class="line"><span>${esc(s.n)} ${rs(s.a)}</span><button data-t="${Number(s.t)}">Remove</button></div>`).join('');
   let at=0;const parts=[],legend=[];
   Object.keys(colors).forEach(t=>{const v=sum(active.filter(l=>l.type===t));if(!v)return;const p=v/emi*100;parts.push(`${colors[t]} ${at}% ${at+=p}%`);legend.push(`<div><b style="color:${colors[t]}">●</b> ${t} ${Math.round(p)}%</div>`)});
   $('pie').style.background=parts.length?`conic-gradient(${parts})`:'var(--line)';
@@ -189,6 +202,8 @@ function extra(active){
 $('inc').onclick=()=>{const v=prompt('Monthly take-home income (₹)',money.income||'');if(v!==null){money.income=Number(v)||0;keep();render()}};
 $('spend').onclick=()=>{const a=Number(prompt('Amount spent (₹)'));if(!(a>0))return;money.spends.push({a,n:prompt('On what?')||'Spend',m:key(),t:Date.now()});keep();render()};
 $('spends').onclick=e=>{const t=Number(e.target.dataset.t);if(t){money.spends=money.spends.filter(s=>s.t!==t);keep();render()}};
+$('addSave').onclick=()=>{const a=Number(prompt('Amount saved (₹)'));if(!(a>0))return;(money.savings=money.savings||[]).push({a,n:prompt('Where? (e.g. RD, SIP)')||'Savings',m:key(),t:Date.now()});keep();render()};
+$('saves').onclick=e=>{const t=Number(e.target.dataset.t);if(t&&confirm('Remove this savings entry?')){money.savings=money.savings.filter(s=>s.t!==t);keep();render()}};
 $('test').oninput=render;
 render();
 </script>
