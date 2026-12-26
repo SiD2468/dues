@@ -46,6 +46,11 @@ input,select{font-size:16px;min-width:0;max-width:100%}
 .line{flex-wrap:wrap;gap:6px}
 button{touch-action:manipulation}
 body{overflow-wrap:anywhere}
+@media(min-width:900px){
+body{max-width:1100px;column-count:2;column-gap:20px}
+header,.box,details,.chips,.foot{break-inside:avoid}
+header{margin-bottom:14px}
+}
 </style>
 </head>
 <body>
