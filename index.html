@@ -4,6 +4,166 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Dues">
+<title>Dues</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1fb;--card:#fff;--ink:#171a33;--mute:#676c8c;--line:#dfe3f3;--hero:#3730a3;--red:#c62842;--green:#12805c}
+@media(prefers-color-scheme:dark){:root{--bg:#10122a;--card:#1b1e3d;--ink:#eef0ff;--mute:#a3a8cc;--line:#30345e;--red:#ff7d92;--green:#53d6a6}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:520px;background:var(--bg);color:var(--ink);font:16px ui-rounded,-apple-system,system-ui,sans-serif;padding:calc(env(safe-area-inset-top) + 16px) 16px 100px}
+header{background:var(--hero);color:#fff;border-radius:28px;padding:22px}
+header p{margin:0;opacity:.85}
+#total{font-size:46px;font-weight:800;margin:4px 0 14px;opacity:1}
+.bar{height:10px;border-radius:9px;background:#ffffff33;overflow:hidden;margin-bottom:8px}
+.bar i{display:block;height:100%;background:#6ee7b7;transition:width .4s}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:14px 0}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:99px;padding:9px 14px;white-space:nowrap}
+button.on{background:var(--ink);color:var(--bg)}
+details{background:var(--card);border-radius:18px;margin-bottom:10px;border-left:7px solid var(--c)}
+summary{list-style:none;display:flex;justify-content:space-between;gap:10px;padding:14px}
+summary::-webkit-details-marker{display:none}
+summary small{display:block;color:var(--mute);margin-top:3px}
+summary .r{text-align:right}
+.late{color:var(--red)!important;font-weight:700}
+.paid{color:var(--green)!important;font-weight:700}
+.more{padding:0 14px 14px;color:var(--mute);font-size:14px}
+.more div{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.add{position:fixed;right:20px;bottom:calc(env(safe-area-inset-bottom) + 20px);background:var(--hero);color:#fff;border:0;padding:15px 22px;font-weight:700;box-shadow:0 6px 18px #0005}
+dialog{border:0;border-radius:22px;background:var(--card);color:var(--ink);width:min(92vw,440px);padding:18px}
+dialog::backdrop{background:#0008}
+label{display:block;font-size:14px;color:var(--mute);margin-bottom:10px}
+input,select{display:block;width:100%;font:inherit;padding:11px;margin-top:4px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.foot{display:flex;gap:8px;justify-content:center;margin-top:24px}
+</style>
+</head>
+<body>
+<header>
+<p id="month"></p>
+<p id="total"></p>
+<div class="bar"><i id="fill"></i></div>
+<p id="status"></p>
+<p id="outstanding"></p>
+</header>
+<nav class="chips" id="chips"></nav>
+<main id="list"></main>
+<div class="foot"><button id="exp">Export backup</button><button id="imp">Import backup</button></div>
+<input type="file" id="file" accept=".json" hidden>
+<button class="add" id="add">+ Add loan</button>
+
+<dialog id="dlg">
+<form id="form">
+<label>Loan name<input id="fName" required></label>
+<label>Type<select id="fType"><option>Credit card</option><option>Personal loan</option><option>Product EMI</option><option>Home loan</option><option>Vehicle loan</option><option>Other</option></select></label>
+<label>Monthly amount (₹)<input id="fAmt" type="number" step="0.01" min="0" inputmode="decimal" required></label>
+<label>Due day of the month<input id="fDay" type="number" min="1" max="31" required></label>
+<label>Months left, including this month (1 = one time, blank = no end)<input id="fLeft" type="number" min="1"></label>
+<label>Note<input id="fNote"></label>
+<button class="on">Save loan</button> <button type="button" id="cancel">Cancel</button>
+</form>
+</dialog>
+
+<script>
+const $=id=>document.getElementById(id);
+const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
+let loans=read('dues.loans.v1',[]),paid=read('dues.paid.v1',{}),filter='All',editing=null,open=null;
+const save=()=>{localStorage.setItem('dues.loans.v1',JSON.stringify(loans));localStorage.setItem('dues.paid.v1',JSON.stringify(paid))};
+const rs=n=>'₹'+Math.round(n).toLocaleString('en-IN');
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const colors={'Credit card':'#e0487a','Personal loan':'#7c5cf0','Product EMI':'#0e9fb5','Home loan':'#22a06b','Vehicle loan':'#e58a14',Other:'#8087a8'};
+const sum=a=>a.reduce((t,l)=>t+Number(l.amount),0);
+const nowIdx=()=>{const d=new Date();return d.getFullYear()*12+d.getMonth()};
+const key=()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)};
+
+function render(){
+  const d=new Date(),y=d.getFullYear(),m=d.getMonth(),today=d.getDate(),k=key();
+  const all=loans.map(l=>{
+    const left=l.months?l.months-(nowIdx()-l.start):null;
+    const day=Math.min(l.day,new Date(y,m+1,0).getDate());
+    return {...l,type:l.type||'Other',left,due:day,diff:day-today,done:left!==null&&left<=0,isPaid:!!paid[k]?.[l.id]};
+  });
+  const active=all.filter(l=>!l.done).sort((a,b)=>a.isPaid-b.isPaid||a.due-b.due);
+  const pending=active.filter(l=>!l.isPaid);
+  const whole=sum(active),due=sum(pending),late=sum(pending.filter(l=>l.diff<0));
+  $('month').textContent='You owe in '+d.toLocaleDateString('en-IN',{month:'long',year:'numeric'});
+  $('total').textContent=rs(due);
+  $('fill').style.width=(whole?(whole-due)/whole*100:0)+'%';
+  $('status').textContent=rs(whole-due)+' paid of '+rs(whole)+(late?'. '+rs(late)+' overdue':'');
+  const outstanding=active.reduce((t,l)=>t+(l.left?l.amount*(l.left-(l.isPaid?1:0)):0),0);
+  $('outstanding').textContent=rs(outstanding)+' left across fixed-tenure loans';
+
+  const types=['All',...new Set(active.map(l=>l.type))];
+  if(!types.includes(filter))filter='All';
+  $('chips').innerHTML=types.map(t=>`<button data-f="${esc(t)}" class="${t===filter?'on':''}">${esc(t)} ${rs(sum(pending.filter(l=>t==='All'||l.type===t)))}</button>`).join('');
+
+  const shown=[...active,...all.filter(l=>l.done)].filter(l=>filter==='All'||l.type===filter);
+  $('list').innerHTML=shown.map(l=>{
+    let s,c='';
+    if(l.done)s='Finished',c='paid';
+    else if(l.isPaid)s='Paid',c='paid';
+    else if(l.diff<0)s=-l.diff+' days overdue',c='late';
+    else if(!l.diff)s='Due today',c='late';
+    else s=l.diff+' days left';
+    const tenure=l.done?'Tenure complete':l.left?l.left+(l.left===1?' month':' months')+' left, '+rs(l.amount*(l.left-(l.isPaid?1:0)))+' remaining':'Repeats every month';
+    return `<details data-id="${esc(l.id)}" style="--c:${colors[l.type]||colors.Other}" ${open===l.id?'open':''}>
+<summary><span><b>${esc(l.name)}</b><small>${esc(l.type)}, due on day ${l.due}</small></span><span class="r"><b>${rs(l.amount)}</b><small class="${c}">${s}</small></span></summary>
+<div class="more">${tenure}${l.note?'<br>'+esc(l.note):''}<div>${l.done?'':`<button data-a="pay" class="on">${l.isPaid?'Undo paid':'Mark paid'}</button>`}<button data-a="edit">Edit</button><button data-a="del">Delete</button></div></div></details>`;
+  }).join('')||'<p style="text-align:center">Tap “Add loan” to start.</p>';
+}
+
+function form(l){
+  editing=l?l.id:null;
+  $('form').reset();
+  if(l){
+    fName.value=l.name;fType.value=l.type||'Other';fAmt.value=l.amount;fDay.value=l.day;fNote.value=l.note||'';
+    fLeft.value=l.months?Math.max(1,l.months-(nowIdx()-l.start)):'';
+  }
+  $('dlg').showModal();
+}
+
+$('chips').onclick=e=>{const b=e.target.closest('button');if(b){filter=b.dataset.f;render()}};
+$('list').onclick=e=>{
+  const card=e.target.closest('details');if(!card)return;
+  const id=card.dataset.id,a=e.target.dataset.a;
+  if(!a){if(e.target.closest('summary'))open=card.open?null:id;return}
+  const k=key();
+  if(a==='pay'){paid[k]=paid[k]||{};paid[k][id]=!paid[k][id];save();render()}
+  if(a==='edit')form(loans.find(l=>l.id===id));
+  if(a==='del'&&confirm('Delete this loan?')){loans=loans.filter(l=>l.id!==id);save();render()}
+};
+$('add').onclick=()=>form();
+$('cancel').onclick=()=>$('dlg').close();
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  const rec={name:fName.value.trim(),type:fType.value,amount:Number(fAmt.value),day:Number(fDay.value),note:fNote.value.trim(),months:Number(fLeft.value)||null,start:nowIdx()};
+  if(editing)loans=loans.map(l=>l.id===editing?{...l,...rec}:l);
+  else loans.push({id:Date.now().toString(36),...rec});
+  save();$('dlg').close();render();
+};
+$('exp').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({loans,paid})],{type:'application/json'}));
+  a.download='dues-backup.json';a.click();
+};
+$('imp').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  try{
+    const x=JSON.parse(await $('file').files[0].text());
+    if(!Array.isArray(x.loans))throw 0;
+    loans=x.loans;paid=x.paid||{};save();render();
+  }catch{alert('That file is not a Dues backup.')}
+  $('file').value='';
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+render();
+</script>
+</body>
+</html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Dues">
 <meta name="theme-color" content="#0f172a">
