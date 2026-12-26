@@ -87,20 +87,23 @@ const rs=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const colors={'Credit card':'#e0487a','Personal loan':'#7c5cf0','Product EMI':'#0e9fb5','Home loan':'#22a06b','Vehicle loan':'#e58a14',Other:'#8087a8'};
 const sum=a=>a.reduce((t,l)=>t+Number(l.amount),0);
-const nowIdx=()=>{const d=new Date();return d.getFullYear()*12+d.getMonth()};
-const key=()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)};
+const CUT=20; // from this date, show next month's payments
+const cyc=()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth()+(d.getDate()>=CUT?1:0),1)};
+const monthName=()=>cyc().toLocaleDateString('en-IN',{month:'long'});
+const nowIdx=()=>cyc().getFullYear()*12+cyc().getMonth();
+const key=()=>{const d=cyc();return d.getFullYear()+'-'+(d.getMonth()+1)};
 
 function render(){
-  const d=new Date(),y=d.getFullYear(),m=d.getMonth(),today=d.getDate(),k=key();
+  const d=cyc(),y=d.getFullYear(),m=d.getMonth(),now=new Date(),today=new Date(now.getFullYear(),now.getMonth(),now.getDate()),k=key();
   const all=loans.map(l=>{
     const left=l.months?l.months-(nowIdx()-l.start):null;
     const day=Math.min(l.day,new Date(y,m+1,0).getDate());
-    return {...l,type:l.type||'Other',left,due:day,diff:day-today,done:left!==null&&left<=0,isPaid:!!paid[k]?.[l.id]};
+    return {...l,type:l.type||'Other',left,due:day,diff:Math.round((new Date(y,m,day)-today)/864e5),done:left!==null&&left<=0,isPaid:!!paid[k]?.[l.id]};
   });
   const active=all.filter(l=>!l.done).sort((a,b)=>a.isPaid-b.isPaid||a.due-b.due);
   const pending=active.filter(l=>!l.isPaid);
   const whole=sum(active),due=sum(pending),late=sum(pending.filter(l=>l.diff<0));
-  $('month').textContent='You owe in '+d.toLocaleDateString('en-IN',{month:'long',year:'numeric'});
+  $('month').textContent='To pay from your '+monthName()+' salary';
   $('total').textContent=rs(due);
   $('fill').style.width=(whole?(whole-due)/whole*100:0)+'%';
   $('status').textContent=rs(whole-due)+' paid of '+rs(whole)+(late?'. '+rs(late)+' overdue':'');
@@ -121,7 +124,7 @@ function render(){
     else s=l.diff+' days left';
     const tenure=l.done?'Tenure complete':l.left?l.left+(l.left===1?' month':' months')+' left, '+rs(l.amount*(l.left-(l.isPaid?1:0)))+' remaining':'Repeats every month';
     return `<details data-id="${esc(l.id)}" style="--c:${colors[l.type]||colors.Other}" ${open===l.id?'open':''}>
-<summary><span><b>${esc(l.name)}</b><small>${esc(l.type)}, due on day ${l.due}</small></span><span class="r"><b>${rs(l.amount)}</b><small class="${c}">${s}</small></span></summary>
+<summary><span><b>${esc(l.name)}</b><small>${esc(l.type)}, due ${l.due} ${monthName().slice(0,3)}</small></span><span class="r"><b>${rs(l.amount)}</b><small class="${c}">${s}</small></span></summary>
 <div class="more">${tenure}${l.note?'<br>'+esc(l.note):''}<div>${l.done?'':`<button data-a="pay" class="on">${l.isPaid?'Undo paid':'Mark paid'}</button>`}<button data-a="edit">Edit</button><button data-a="del">Delete</button></div></div></details>`;
   }).join('')||'<p style="text-align:center">Tap “Add loan” to start.</p>';
   extra(active);
@@ -172,7 +175,7 @@ $('file').onchange=async()=>{
   try{
     const x=JSON.parse(await $('file').files[0].text());
     if(!Array.isArray(x.loans))throw 0;
-    loans=x.loans;paid=x.paid||{};money=x.money||money;keep();save();render();
+    loans=x.loans;paid=x.paid||{};money=x.money||money;migrate();keep();save();render();
   }catch{alert('That file is not a Dues backup.')}
   $('file').value='';
 };
@@ -180,11 +183,11 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()})
 let money=read('dues.money.v1',{income:0,spends:[]});
 function keep(){localStorage.setItem('dues.money.v1',JSON.stringify(money))}
 function extra(active){
-  const d=new Date(),mine=money.spends.filter(s=>s.m===key()),spent=mine.reduce((t,s)=>t+s.a,0);
-  const emi=sum(active),kept=(money.savings||[]).filter(s=>s.m===key()&&!s.skip).reduce((t,s)=>t+s.a,0),safe=money.income-emi-spent-kept,days=new Date(d.getFullYear(),d.getMonth()+1,0).getDate()-d.getDate()+1;
+  const d=cyc(),mine=money.spends.filter(s=>s.m===key()),spent=mine.reduce((t,s)=>t+s.a,0);
+  const emi=sum(active),kept=(money.savings||[]).filter(s=>s.m===key()&&!s.skip).reduce((t,s)=>t+s.a,0),safe=money.income-emi-spent-kept,days=new Date(d.getFullYear(),d.getMonth()+1,0).getDate()-(new Date()<d?0:new Date().getDate()-1);
   $('safe').textContent=money.income?rs(safe):'Set your income';
   $('safe').className='big '+(safe<0&&money.income?'late':'');
-  $('daily').textContent=!money.income?'Then see what is left after dues and spending.':safe>0?'About '+rs(safe/days)+' a day until month end':'You are over for this month. Hold off on extras.';
+  $('daily').textContent=!money.income?'Then see what is left after dues and spending.':safe>0?'About '+rs(safe/days)+' a day in '+monthName():'You are over for this month. Hold off on extras.';
   $('spends').innerHTML=mine.slice(-5).reverse().map(s=>`<div class="line"><span>${esc(s.n)} ${rs(s.a)}</span><button data-t="${Number(s.t)}">Remove</button></div>`).join('');
   const all=money.savings||[];
   $('saved').textContent=rs(all.reduce((t,s)=>t+s.a,0));
@@ -206,6 +209,18 @@ $('addSave').onclick=()=>{const a=Number(prompt('Amount saved (₹)'));if(!(a>0)
 $('saves').onclick=e=>{const t=Number(e.target.dataset.t);if(t&&confirm('Remove this savings entry?')){money.savings=money.savings.filter(s=>s.t!==t);keep();render()}};
 $('saves').addEventListener('click',e=>{const s=(money.savings||[]).find(x=>x.t===Number(e.target.dataset.k));if(s){s.skip=!s.skip;keep();render()}});
 $('test').oninput=render;
+// one-time move of existing entries to the payment month
+function migrate(){
+  if(money.v)return;
+  const d=new Date(),old=d.getFullYear()+'-'+(d.getMonth()+1),shift=nowIdx()-(d.getFullYear()*12+d.getMonth());
+  if(shift){
+    loans.forEach(l=>{if(l.start!=null)l.start+=shift});
+    if(paid[old]){paid[key()]=paid[old];delete paid[old]}
+    [...money.spends,...(money.savings||[])].forEach(s=>{if(s.m===old)s.m=key()});
+  }
+  money.v=2;save();keep();
+}
+migrate();
 render();
 </script>
 </body>
