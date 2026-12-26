@@ -53,9 +53,12 @@ header{background:linear-gradient(135deg,#3730a3,#8b2fc9)}
 <p id="outstanding"></p>
 </header>
 <section class="box" style="margin-top:14px"><h2>Safe to spend</h2><p class="big" id="safe"></p><p id="daily"></p>
-<button id="inc">Set monthly income</button> <button id="spend" class="on">Log a spend</button><div id="spends"></div></section>
+<button id="inc">Set monthly income</button> <button id="spend" class="on">Log a spend</button><div id="spends"></div><p id="sum"></p><button id="addExtra">Add extra money</button><div id="extras"></div></section>
 <section class="box"><h2>Savings (not for spending)</h2><p class="big paid" id="saved"></p><p id="savedMonth"></p>
-<button id="addSave" class="on">Add savings</button><div id="saves"></div></section>
+<label>Put toward<select id="sg"></select></label><button id="addSave" class="on">Add savings</button><div id="saves"></div><h2 style="margin-top:18px">Goals</h2><div id="goals"></div>
+<details style="--c:#7c5cf0;margin-top:10px"><summary>New goal</summary><div class="more"><label>What for<input id="gName"></label><label>Goal amount (₹)<input id="gAmt" type="number" inputmode="decimal"></label><label>Goal date<input id="gDate" type="date"></label><button id="gSave" class="on">Save goal</button></div></details></section>
+
+
 <section class="box flex"><div class="pie" id="pie"></div><div id="legend"></div></section>
 <section class="box"><h2>Next 6 months of dues</h2><div class="cols" id="cols"></div></section>
 <section class="box"><h2>Before you take a new EMI</h2><label>Monthly EMI you are considering (₹)<input id="test" type="number" inputmode="decimal"></label><div id="verdict"></div></section>
@@ -184,15 +187,35 @@ let money=read('dues.money.v1',{income:0,spends:[]});
 function keep(){localStorage.setItem('dues.money.v1',JSON.stringify(money))}
 function extra(active){
   const d=cyc(),mine=money.spends.filter(s=>s.m===key()),spent=mine.reduce((t,s)=>t+s.a,0);
-  const emi=sum(active),kept=(money.savings||[]).filter(s=>s.m===key()&&!s.skip).reduce((t,s)=>t+s.a,0),safe=money.income-emi-spent-kept,days=new Date(d.getFullYear(),d.getMonth()+1,0).getDate()-(new Date()<d?0:new Date().getDate()-1);
-  $('safe').textContent=money.income?rs(safe):'Set your income';
-  $('safe').className='big '+(safe<0&&money.income?'late':'');
-  $('daily').textContent=!money.income?'Then see what is left after dues and spending.':safe>0?'About '+rs(safe/days)+' a day in '+monthName():'You are over for this month. Hold off on extras.';
+  const emi=sum(active),kept=(money.savings||[]).filter(s=>s.m===key()&&!s.skip).reduce((t,s)=>t+s.a,0),got=(money.extras||[]).filter(s=>s.m===key()).reduce((t,s)=>t+s.a,0),safe=money.income+got-emi-spent-kept,days=new Date(d.getFullYear(),d.getMonth()+1,0).getDate()-(new Date()<d?0:new Date().getDate()-1);
+  $('safe').textContent=money.income||got?rs(safe):'Set your income';
+  $('safe').className='big '+(safe<0&&(money.income||got)?'late':'');
+  $('daily').textContent=!(money.income||got)?'Then see what is left after dues and spending.':safe>0?'About '+rs(safe/days)+' a day in '+monthName():'You are over for this month. Hold off on extras.';
   $('spends').innerHTML=mine.slice(-5).reverse().map(s=>`<div class="line"><span>${esc(s.n)} ${rs(s.a)}</span><button data-t="${Number(s.t)}">Remove</button></div>`).join('');
   const all=money.savings||[];
+  const opts=id=>'<option value="">No goal yet</option>'+(money.goals||[]).map(g=>`<option value="${Number(g.id)}" ${g.id===id?'selected':''}>${esc(g.n)}</option>`).join('');
+  const pick=Number($('sg').value)||(money.goals||[])[0]?.id;
+  $('sg').innerHTML=opts(pick);
   $('saved').textContent=rs(all.reduce((t,s)=>t+s.a,0));
   $('savedMonth').textContent=rs(kept)+' deducted from safe to spend this month';
-  $('saves').innerHTML=all.slice().reverse().map(s=>`<div class="line"><span>${esc(s.n)} ${rs(s.a)}</span><span>${s.m===key()?`<button data-k="${Number(s.t)}" class="${s.skip?'':'on'}">Deduct: ${s.skip?'Off':'On'}</button> `:''}<button data-t="${Number(s.t)}">Remove</button></span></div>`).join('');
+  $('saves').innerHTML=all.slice().reverse().map(s=>`<div class="line"><span>${esc(s.n)} ${rs(s.a)}<select data-g="${Number(s.t)}">${opts(s.g)}</select></span><span>${s.m===key()?`<button data-k="${Number(s.t)}" class="${s.skip?'':'on'}">Deduct: ${s.skip?'Off':'On'}</button> `:''}<button data-t="${Number(s.t)}">Remove</button></span></div>`).join('');
+  $('sum').textContent='Income '+rs(money.income)+' + extra '+rs(got)+' − dues '+rs(emi)+' − spent '+rs(spent)+' − saved '+rs(kept);
+  $('extras').innerHTML=(money.extras||[]).filter(s=>s.m===key()).map(s=>`<div class="line"><span>${esc(s.n)} ${rs(s.a)}</span><button data-x="${Number(s.t)}">Remove</button></div>`).join('');
+  const freed=sum(active.filter(l=>l.left===1));
+  $('goals').innerHTML=(money.goals||[]).map(g=>{
+    const have=all.filter(s=>s.g===g.id).reduce((t,s)=>t+s.a,0),need=Math.max(0,g.a-have),end=new Date(g.d+'T00:00'),months=Math.max(1,Math.ceil((end-new Date())/2629800000)),per=need/months;
+    let tip='Goal reached. Well done.';
+    if(need){
+      if(end<new Date())tip='The date has passed. Remove this goal and set a new date; saved money stays in your total.';
+      else{
+        tip='Save about '+rs(per)+' a month.';
+        if(money.income&&per>safe)tip+=' That is more than your safe to spend of '+rs(Math.max(0,safe))+', so consider a later date or a smaller goal.';
+        if(got)tip+=' You received extra money, so putting some here would help.';
+        if(freed)tip+=' After this payment, '+rs(freed)+' of EMIs ends and could go here.';
+      }
+    }
+    return `<div style="margin-bottom:14px"><div class="line"><b>${esc(g.n)}</b><span>${rs(have)} of ${rs(g.a)}</span></div><div class="bar" style="background:var(--line);margin-top:6px"><i style="width:${Math.min(100,have/g.a*100)}%"></i></div><small>By ${end.toLocaleDateString('en-IN')}. ${tip}</small><div class="line"><button data-add="${Number(g.id)}" class="on">Add money</button><button data-rm="${Number(g.id)}">Remove goal</button></div></div>`;
+  }).join('')||'<p>No goals yet.</p>';
   let at=0;const parts=[],legend=[];
   Object.keys(colors).forEach(t=>{const v=sum(active.filter(l=>l.type===t));if(!v)return;const p=v/emi*100;parts.push(`${colors[t]} ${at}% ${at+=p}%`);legend.push(`<div><b style="color:${colors[t]}">●</b> ${t} ${Math.round(p)}%</div>`)});
   $('pie').style.background=parts.length?`conic-gradient(${parts})`:'var(--line)';
@@ -205,9 +228,18 @@ function extra(active){
 $('inc').onclick=()=>{const v=prompt('Monthly take-home income (₹)',money.income||'');if(v!==null){money.income=Number(v)||0;keep();render()}};
 $('spend').onclick=()=>{const a=Number(prompt('Amount spent (₹)'));if(!(a>0))return;money.spends.push({a,n:prompt('On what?')||'Spend',m:key(),t:Date.now()});keep();render()};
 $('spends').onclick=e=>{const t=Number(e.target.dataset.t);if(t){money.spends=money.spends.filter(s=>s.t!==t);keep();render()}};
-$('addSave').onclick=()=>{const a=Number(prompt('Amount saved (₹)'));if(!(a>0))return;(money.savings=money.savings||[]).push({a,n:prompt('Where? (e.g. RD, SIP)')||'Savings',m:key(),t:Date.now()});keep();render()};
+$('addSave').onclick=()=>{const a=Number(prompt('Amount saved (₹)'));if(!(a>0))return;(money.savings=money.savings||[]).push({a,n:prompt('Where? (e.g. RD, SIP)')||'Savings',g:Number($('sg').value)||null,m:key(),t:Date.now()});keep();render()};
 $('saves').onclick=e=>{const t=Number(e.target.dataset.t);if(t&&confirm('Remove this savings entry?')){money.savings=money.savings.filter(s=>s.t!==t);keep();render()}};
 $('saves').addEventListener('click',e=>{const s=(money.savings||[]).find(x=>x.t===Number(e.target.dataset.k));if(s){s.skip=!s.skip;keep();render()}});
+$('addExtra').onclick=()=>{const a=Number(prompt('Extra amount received (₹)'));if(!(a>0))return;(money.extras=money.extras||[]).push({a,n:prompt('From where?')||'Extra',m:key(),t:Date.now()});keep();render()};
+$('extras').onclick=e=>{const t=Number(e.target.dataset.x);if(t){money.extras=money.extras.filter(s=>s.t!==t);keep();render()}};
+$('gSave').onclick=()=>{const n=$('gName').value.trim(),a=Number($('gAmt').value),d=$('gDate').value;if(!n||!(a>0)||!d)return alert('Fill in the name, amount and date.');(money.goals=money.goals||[]).push({id:Date.now(),n,a,d});$('gName').value=$('gAmt').value=$('gDate').value='';keep();render()};
+$('goals').onclick=e=>{
+  const add=Number(e.target.dataset.add),rm=Number(e.target.dataset.rm);
+  if(add){const g=money.goals.find(x=>x.id===add),a=Number(prompt('Amount to put toward '+g.n+' (₹)'));if(!(a>0))return;(money.savings=money.savings||[]).push({a,n:g.n,g:g.id,m:key(),t:Date.now()});keep();render()}
+  if(rm&&confirm('Remove this goal? Saved money stays in your savings.')){money.goals=money.goals.filter(x=>x.id!==rm);keep();render()}
+};
+$('saves').onchange=e=>{const s=(money.savings||[]).find(x=>x.t===Number(e.target.dataset.g));if(s){s.g=Number(e.target.value)||null;keep();render()}};
 $('test').oninput=render;
 // one-time move of existing entries to the payment month
 function migrate(){
