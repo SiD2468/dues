@@ -32,6 +32,8 @@
   .foot button { flex:1; padding:10px; }
   .empty { color:var(--muted); text-align:center; padding:30px 0; }
   .section { color:var(--muted); font-size:13px; margin:18px 0 8px; }
+  select { background:var(--bg); color:var(--text); border:1px solid #334155; border-radius:8px; padding:12px; font-size:16px; width:100%; }
+  .sub { white-space:pre-line; }
 </style>
 </head>
 <body>
@@ -44,6 +46,16 @@
 
 <form id="form">
   <input id="name" placeholder="Loan name (e.g. Car loan)" required>
+  <select id="loanType" required>
+  <option value="">Choose type</option>
+  <option>Credit card</option>
+  <option>Personal loan</option>
+  <option>Product EMI</option>
+  <option>Home loan</option>
+  <option>Vehicle loan</option>
+  <option>Other</option>
+</select>
+<input id="note" placeholder="Note (optional, e.g. HDFC card, phone EMI)">
   <div class="row">
     <input id="amount" type="number" inputmode="decimal" placeholder="Amount ₹" required>
     <input id="day" type="number" inputmode="numeric" min="1" max="31" placeholder="Due day (1-31)" required>
@@ -99,6 +111,9 @@ function render() {
     ? pending.length + ' pending' + (overdue.length ? ' · ' + fmt(overdueTotal) + ' overdue' : '')
     : (items.length ? 'All paid for this month 🎉' : 'Add your first loan below');
 
+  const byType = {};
+  pending.forEach(i => { const t = i.type || 'Other'; byType[t] = (byType[t] || 0) + Number(i.amount); });
+  Object.entries(byType).forEach(([t, v]) => document.getElementById('sub').textContent += '\n' + t + ': ' + fmt(v));
   const list = document.getElementById('list');
   list.innerHTML = '';
   if (!items.length) { list.innerHTML = '<div class="empty">No loans yet</div>'; return; }
@@ -125,6 +140,8 @@ function render() {
       </div>
       <div><div class="amt">${fmt(i.amount)}</div><div class="tag ${cls}">${tag}</div></div>`;
     el.querySelector('.name').textContent = i.name;
+    const meta = el.querySelector('.meta');
+    meta.textContent = [i.type || 'Other', meta.textContent, i.note].filter(Boolean).join(' · ');
     el.querySelector('[data-a=paid]').onclick = () => togglePaid(i.id, mk);
     el.querySelector('[data-a=edit]').onclick = () => startEdit(i.id);
     el.querySelector('[data-a=del]').onclick = () => del(i.id);
@@ -143,7 +160,9 @@ function togglePaid(id, mk) {
 function startEdit(id) {
   const l = loans.find(x => x.id === id);
   editingId = id;
-  name.value = l.name; amount.value = l.amount; day.value = l.day;
+  name.value = l.name;
+  loanType.value = l.type || ''; note.value = l.note || '';
+  amount.value = l.amount; day.value = l.day;
   saveBtn.textContent = 'Save changes';
   name.scrollIntoView({behavior:'smooth', block:'center'});
 }
@@ -157,6 +176,8 @@ function del(id) {
 form.onsubmit = e => {
   e.preventDefault();
   const rec = { name: name.value.trim(), amount: parseFloat(amount.value), day: Math.max(1, Math.min(31, parseInt(day.value))) };
+  rec.type = loanType.value;
+  rec.note = note.value.trim();
   if (editingId) {
     loans = loans.map(l => l.id === editingId ? {...l, ...rec} : l);
     editingId = null; saveBtn.textContent = 'Add loan';
