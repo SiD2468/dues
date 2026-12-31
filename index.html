@@ -51,6 +51,13 @@ body{max-width:1100px;column-count:2;column-gap:20px}
 header,.box,details,.chips,.foot{break-inside:avoid}
 header{margin-bottom:14px}
 }
+.off{display:none!important}
+#tabs{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:4px;background:var(--card);border-top:1px solid var(--line);padding:8px 6px calc(env(safe-area-inset-bottom) + 8px)}
+#tabs button{flex:1;max-width:130px;border:0;padding:8px 2px;font-size:13px}
+#tabs button.on{background:var(--hero);color:#fff}
+.add{bottom:calc(env(safe-area-inset-bottom) + 76px)}
+body{padding-bottom:150px}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -62,12 +69,16 @@ header{margin-bottom:14px}
 <p id="outstanding"></p>
 </header>
 <section class="box" style="margin-top:14px"><h2>Safe to spend</h2><p class="big" id="safe"></p><p id="daily"></p>
-<button id="inc">Set monthly income</button> <button id="spend" class="on">Log a spend</button><div id="spends"></div><p id="sum"></p><button id="addExtra">Add extra money</button><div id="extras"></div></section>
+<button id="inc">Set monthly income</button> <button id="spend" class="on">Log a spend</button><p id="sum"></p><button id="addExtra">Add extra money</button><div id="extras"></div></section>
 <section class="box"><h2>Savings (not for spending)</h2><p class="big paid" id="saved"></p><p id="savedMonth"></p>
 <label>Put toward<select id="sg"></select></label><button id="addSave" class="on">Add savings</button><div id="saves"></div><h2 style="margin-top:18px">Goals</h2><div id="goals"></div>
 <details style="--c:#7c5cf0;margin-top:10px"><summary>New goal</summary><div class="more"><label>What for<input id="gName"></label><label>Goal amount (₹)<input id="gAmt" type="number" inputmode="decimal"></label><label>Goal date<input id="gDate" type="date"></label><button id="gSave" class="on">Save goal</button></div></details></section>
 
 
+<section class="box"><h2>Spending</h2><p class="big" id="spTotal"></p><div class="flex" style="margin:12px 0"><div class="pie" id="spPie" style="width:140px;height:140px"></div><div id="spLegend"></div></div>
+<h2>Cash vs card</h2><div id="split"></div><h2 style="margin-top:14px">Last 7 days</h2><div class="cols" id="days"></div><h2 style="margin-top:14px">By category</h2><div id="cats"></div><div id="tips"></div>
+<details style="--c:#e0487a;margin-top:10px"><summary>Card transactions</summary><div class="more" id="cardTx"></div></details>
+<details style="--c:#0e9fb5"><summary>Cash, UPI and debit</summary><div class="more" id="cashTx"></div></details></section>
 <section class="box flex"><div class="pie" id="pie"></div><div id="legend"></div></section>
 <section class="box"><h2>Next 6 months of dues</h2><div class="cols" id="cols"></div></section>
 <section class="box"><h2>Before you take a new EMI</h2><label>Monthly EMI you are considering (₹)<input id="test" type="number" inputmode="decimal"></label><div id="verdict"></div></section>
@@ -79,13 +90,21 @@ header{margin-bottom:14px}
 <input type="file" id="file" accept=".json" hidden>
 <button class="add" id="add">+ Add loan</button>
 
+<dialog id="sd"><form id="sf">
+<label>Amount (₹)<input id="sAmt" type="number" step="0.01" min="0.01" inputmode="decimal" required></label>
+<label>Category<select id="sCat"><option>Food</option><option>Groceries</option><option>Travel</option><option>Shopping</option><option>Bills</option><option>Health</option><option>Fun</option><option>Other</option></select></label>
+<label>Paid by<select id="sBy"><option value="cash">Cash, UPI or debit</option><option value="card">Credit card</option></select></label>
+<div id="cardBox" hidden><label>Card name<input id="sCard" list="cardList"></label><datalist id="cardList"></datalist><label>Bill due day (1-31)<input id="sDue" type="number" min="1" max="31"></label></div>
+<label>Note<input id="sNote"></label>
+<button class="on">Save spend</button> <button type="button" id="sCancel">Cancel</button>
+</form></dialog>
 <dialog id="dlg">
 <form id="form">
 <label>Loan name<input id="fName" required></label>
 <label>Type<select id="fType"><option>Credit card</option><option>Personal loan</option><option>Product EMI</option><option>Home loan</option><option>Vehicle loan</option><option>Other</option></select></label>
 <label>Monthly amount (₹)<input id="fAmt" type="number" step="0.01" min="0" inputmode="decimal" required></label>
 <label>Due day of the month<input id="fDay" type="number" min="1" max="31" required></label>
-<label>Months left, including this month (1 = one time, blank = no end)<input id="fLeft" type="number" min="1"></label>
+<label>Months left, including this one (at least 2 for a new loan, blank = no end)<input id="fLeft" type="number" min="1"></label>
 <label>Note<input id="fNote"></label>
 <button class="on">Save loan</button> <button type="button" id="cancel">Cancel</button>
 </form>
@@ -108,7 +127,7 @@ const key=()=>{const d=cyc();return d.getFullYear()+'-'+(d.getMonth()+1)};
 
 function render(){
   const d=cyc(),y=d.getFullYear(),m=d.getMonth(),now=new Date(),today=new Date(now.getFullYear(),now.getMonth(),now.getDate()),k=key();
-  const all=loans.map(l=>{
+  const all=withCards().map(l=>{
     const left=l.months?l.months-(nowIdx()-l.start):null;
     const day=Math.min(l.day,new Date(y,m+1,0).getDate());
     return {...l,type:l.type||'Other',left,due:day,diff:Math.round((new Date(y,m,day)-today)/864e5),done:left!==null&&left<=0,isPaid:!!paid[k]?.[l.id]};
@@ -138,7 +157,7 @@ function render(){
     const tenure=l.done?'Tenure complete':l.left?l.left+(l.left===1?' month':' months')+' left, '+rs(l.amount*(l.left-(l.isPaid?1:0)))+' remaining':'Repeats every month';
     return `<details data-id="${esc(l.id)}" style="--c:${colors[l.type]||colors.Other}" ${open===l.id?'open':''}>
 <summary><span><b>${esc(l.name)}</b><small>${esc(l.type)}, due ${l.due} ${monthName().slice(0,3)}</small></span><span class="r"><b>${rs(l.amount)}</b><small class="${c}">${s}</small></span></summary>
-<div class="more">${tenure}${l.note?'<br>'+esc(l.note):''}<div>${l.done?'':`<button data-a="pay" class="on">${l.isPaid?'Undo paid':'Mark paid'}</button>`}<button data-a="edit">Edit</button><button data-a="del">Delete</button></div></div></details>`;
+<div class="more">${tenure}${l.note?'<br>'+esc(l.note):''}<div>${l.done?'':`<button data-a="pay" class="on">${l.isPaid?'Undo paid':'Mark paid'}</button>`}${l.card?'':'<button data-a="edit">Edit</button><button data-a="del">Delete</button>'}</div></div></details>`;
   }).join('')||'<p style="text-align:center">Tap “Add loan” to start.</p>';
   extra(active);
 }
@@ -146,6 +165,7 @@ function render(){
 function form(l){
   editing=l?l.id:null;
   $('form').reset();
+  $('fLeft').min=l?1:2;
   if(l){
     fName.value=l.name;fType.value=l.type||'Other';fAmt.value=l.amount;fDay.value=l.day;fNote.value=l.note||'';
     fLeft.value=l.months?Math.max(1,l.months-(nowIdx()-l.start)):'';
@@ -165,7 +185,7 @@ $('list').onclick=e=>{
 };
 $('add').onclick=()=>form();
 $('payAll').onclick=()=>{
-  const k=key(),todo=loans.filter(l=>(!l.months||nowIdx()-l.start<l.months)&&!paid[k]?.[l.id]);
+  const k=key(),todo=withCards().filter(l=>(!l.months||nowIdx()-l.start<l.months)&&!paid[k]?.[l.id]);
   if(!todo.length)return alert('Nothing is pending this month.');
   if(!confirm('Mark '+todo.length+' loans ('+rs(sum(todo))+') as paid for this month?'))return;
   paid[k]=paid[k]||{};todo.forEach(l=>paid[k][l.id]=true);save();render();
@@ -201,7 +221,6 @@ function extra(active){
   $('safe').textContent=money.income||got?rs(safe):'Set your income';
   $('safe').className='big '+(safe<0&&(money.income||got)?'late':'');
   $('daily').textContent=!(money.income||got)?'Then see what is left after dues and spending.':safe>0?'About '+rs(safe/days)+' a day in '+monthName():'You are over for this month. Hold off on extras.';
-  $('spends').innerHTML=mine.slice(-5).reverse().map(s=>`<div class="line"><span>${esc(s.n)} ${rs(s.a)}</span><button data-t="${Number(s.t)}">Remove</button></div>`).join('');
   const all=money.savings||[];
   const opts=id=>'<option value="">No goal yet</option>'+(money.goals||[]).map(g=>`<option value="${Number(g.id)}" ${g.id===id?'selected':''}>${esc(g.n)}</option>`).join('');
   const pick=Number($('sg').value)||(money.goals||[])[0]?.id;
@@ -211,7 +230,7 @@ function extra(active){
   $('saves').innerHTML=all.slice().reverse().map(s=>`<div class="line"><span>${esc(s.n)} ${rs(s.a)}<select data-g="${Number(s.t)}">${opts(s.g)}</select></span><span>${s.m===key()?`<button data-k="${Number(s.t)}" class="${s.skip?'':'on'}">Deduct: ${s.skip?'Off':'On'}</button> `:''}<button data-t="${Number(s.t)}">Remove</button></span></div>`).join('');
   $('sum').textContent='Income '+rs(money.income)+' + extra '+rs(got)+' − dues '+rs(emi)+' − spent '+rs(spent)+' − saved '+rs(kept);
   $('extras').innerHTML=(money.extras||[]).filter(s=>s.m===key()).map(s=>`<div class="line"><span>${esc(s.n)} ${rs(s.a)}</span><button data-x="${Number(s.t)}">Remove</button></div>`).join('');
-  const freed=sum(active.filter(l=>l.left===1));
+  const freed=sum(active.filter(l=>l.left===1&&!l.card));
   $('goals').innerHTML=(money.goals||[]).map(g=>{
     const have=all.filter(s=>s.g===g.id).reduce((t,s)=>t+s.a,0),need=Math.max(0,g.a-have),end=new Date(g.d+'T00:00'),months=Math.max(1,Math.ceil((end-new Date())/2629800000)),per=need/months;
     let tip='Goal reached. Well done.';
@@ -226,6 +245,7 @@ function extra(active){
     }
     return `<div style="margin-bottom:14px"><div class="line"><b>${esc(g.n)}</b><span>${rs(have)} of ${rs(g.a)}</span></div><div class="bar" style="background:var(--line);margin-top:6px"><i style="width:${Math.min(100,have/g.a*100)}%"></i></div><small>By ${end.toLocaleDateString('en-IN')}. ${tip}</small><div class="line"><button data-add="${Number(g.id)}" class="on">Add money</button><button data-rm="${Number(g.id)}">Remove goal</button></div></div>`;
   }).join('')||'<p>No goals yet.</p>';
+  analyse();
   let at=0;const parts=[],legend=[];
   Object.keys(colors).forEach(t=>{const v=sum(active.filter(l=>l.type===t));if(!v)return;const p=v/emi*100;parts.push(`${colors[t]} ${at}% ${at+=p}%`);legend.push(`<div><b style="color:${colors[t]}">●</b> ${t} ${Math.round(p)}%</div>`)});
   $('pie').style.background=parts.length?`conic-gradient(${parts})`:'var(--line)';
@@ -236,8 +256,6 @@ function extra(active){
   $('verdict').textContent=!n?'':!money.income?'Set your income first.':'Dues would take '+Math.round((emi+n)/money.income*100)+'% of income, leaving '+rs(safe-n)+' this month.'+((emi+n)/money.income>.4?' Above 40% is often considered stretched.':'');
 }
 $('inc').onclick=()=>{const v=prompt('Monthly take-home income (₹)',money.income||'');if(v!==null){money.income=Number(v)||0;keep();render()}};
-$('spend').onclick=()=>{const a=Number(prompt('Amount spent (₹)'));if(!(a>0))return;money.spends.push({a,n:prompt('On what?')||'Spend',m:key(),t:Date.now()});keep();render()};
-$('spends').onclick=e=>{const t=Number(e.target.dataset.t);if(t){money.spends=money.spends.filter(s=>s.t!==t);keep();render()}};
 $('addSave').onclick=()=>{const a=Number(prompt('Amount saved (₹)'));if(!(a>0))return;(money.savings=money.savings||[]).push({a,n:prompt('Where? (e.g. RD, SIP)')||'Savings',g:Number($('sg').value)||null,m:key(),t:Date.now()});keep();render()};
 $('saves').onclick=e=>{const t=Number(e.target.dataset.t);if(t&&confirm('Remove this savings entry?')){money.savings=money.savings.filter(s=>s.t!==t);keep();render()}};
 $('saves').addEventListener('click',e=>{const s=(money.savings||[]).find(x=>x.t===Number(e.target.dataset.k));if(s){s.skip=!s.skip;keep();render()}});
@@ -296,6 +314,57 @@ $('conn').onclick=()=>{
 $('now').onclick=sync;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&cfg)sync()});
 
+function withCards(){
+  const by={};(money.card||[]).filter(x=>x.m===key()).forEach(x=>by[x.c]=(by[x.c]||0)+x.a);
+  return loans.concat(Object.entries(by).map(([c,a])=>({id:'card:'+c,name:c+' bill',type:'Credit card',amount:a,day:money.cards?.[c]||28,months:1,start:nowIdx(),card:true})));
+}
+function analyse(){
+  const every=[...money.spends,...(money.card||[])],now=every.filter(x=>x.m===key()),total=sum2(now);
+  const d=cyc(),p=new Date(d.getFullYear(),d.getMonth()-1,1),before=sum2(every.filter(x=>x.m===p.getFullYear()+'-'+(p.getMonth()+1)));
+  const by={};now.forEach(x=>by[x.cat||'Other']=(by[x.cat||'Other']||0)+x.a);
+  const top=Object.entries(by).sort((a,b)=>b[1]-a[1]);
+  $('spTotal').textContent=rs(total);
+  if(!$('spBtn')){$('spTotal').insertAdjacentHTML('afterend','<button class="on" id="spBtn">Log a spend</button>');$('spBtn').onclick=()=>$('spend').click()}
+  $('cats').innerHTML=top.map(([c,v])=>`<div class="line"><span>${esc(c)}</span><span>${rs(v)}</span></div><div class="bar" style="background:var(--line)"><i style="width:${v/total*100}%;background:#e0487a"></i></div>`).join('');
+  const tips=[];
+  if(top.length){
+    tips.push(top[0][0]+' is your biggest category at '+Math.round(top[0][1]/total*100)+'%. Cutting it by a fifth would save '+rs(top[0][1]/5)+'.');
+    const big=now.reduce((a,b)=>b.a>a.a?b:a);tips.push('Largest single spend: '+rs(big.a)+' on '+(big.n||big.cat||'Other')+'.');
+    const small=now.filter(x=>x.a<300);if(small.length>=5)tips.push(small.length+' small spends under ₹300 add up to '+rs(sum2(small))+'.');
+    const onCard=sum2(now.filter(x=>x.c));if(onCard)tips.push(Math.round(onCard/total*100)+'% went on credit cards.');
+  }
+  if(before)tips.push((total>before?rs(total-before)+' more':rs(before-total)+' less')+' than the last cycle so far.');
+  $('tips').innerHTML=tips.map(t=>`<p>• ${esc(t)}</p>`).join('')||'<p>Log a spend to see insights.</p>';
+  const rows=a=>a.filter(x=>x.m===key()).reverse().map(x=>`<div class="line"><span>${new Date(x.t).toLocaleDateString('en-IN',{day:'numeric',month:'short'})} · ${esc(x.n||x.cat||'Spend')}${x.c?' · '+esc(x.c):''} · ${rs(x.a)}</span><button data-tx="${Number(x.t)}">Remove</button></div>`).join('')||'Nothing yet.';
+  $('cardTx').innerHTML=rows(money.card||[]);$('cashTx').innerHTML=rows(money.spends);
+  const tone={Food:'#f97316',Groceries:'#22c55e',Travel:'#06b6d4',Shopping:'#ec4899',Bills:'#8b5cf6',Health:'#ef4444',Fun:'#eab308',Other:'#94a3b8'};
+  let pos=0;
+  $('spPie').style.background=top.length?`conic-gradient(${top.map(([c,v])=>`${tone[c]||tone.Other} ${pos}% ${pos+=v/total*100}%`)})`:'var(--line)';
+  $('spLegend').innerHTML=top.map(([c,v])=>`<div><b style="color:${tone[c]||tone.Other}">●</b> ${esc(c)} ${Math.round(v/total*100)}%</div>`).join('')||'No spends yet.';
+  [...$('cats').querySelectorAll('.bar i')].forEach((el,i)=>el.style.background=tone[top[i][0]]||tone.Other);
+  const card=sum2(now.filter(x=>x.c)),pc=total?card/total*100:0;
+  $('split').innerHTML=`<div class="bar" style="height:18px;background:${total?'#0e9fb5':'var(--line)'}"><i style="width:${pc}%;background:#e0487a"></i></div><div class="line"><span style="color:#e0487a">● Card ${rs(card)}</span><span style="color:#0e9fb5">● Cash/UPI ${rs(total-card)}</span></div>`;
+  const week=[6,5,4,3,2,1,0].map(n=>{const day=new Date();day.setDate(day.getDate()-n);return{day,v:sum2(every.filter(x=>new Date(x.t).toDateString()===day.toDateString()))}}),peak=Math.max(1,...week.map(w=>w.v));
+  $('days').innerHTML=week.map(w=>`<span>${w.v?Math.round(w.v):''}<i style="height:${w.v/peak*90}px;background:linear-gradient(#ec4899,#8b5cf6)"></i>${w.day.toLocaleDateString('en-IN',{weekday:'short'})}</span>`).join('');
+  $('cardList').innerHTML=Object.keys(money.cards||{}).map(c=>`<option value="${esc(c)}">`).join('');
+}
+const sum2=a=>a.reduce((t,x)=>t+x.a,0);
+$('spend').onclick=()=>{$('sf').reset();$('cardBox').hidden=true;$('sd').showModal()};
+$('sBy').onchange=()=>$('cardBox').hidden=$('sBy').value!=='card';
+$('sCard').onchange=()=>$('sDue').value=money.cards?.[$('sCard').value.trim()]||'';
+$('sCancel').onclick=()=>$('sd').close();
+$('sf').onsubmit=e=>{
+  e.preventDefault();
+  const x={a:Number($('sAmt').value),cat:$('sCat').value,n:$('sNote').value.trim(),m:key(),t:Date.now()};
+  if($('sBy').value==='card'){
+    const c=$('sCard').value.trim()||'Credit card';x.c=c;
+    (money.cards=money.cards||{})[c]=Number($('sDue').value)||money.cards[c]||28;
+    (money.card=money.card||[]).push(x);
+  }else money.spends.push(x);
+  $('sd').close();keep();render();
+};
+document.addEventListener('click',e=>{const t=Number(e.target.dataset?.tx);if(!t||!confirm('Remove this spend?'))return;money.spends=money.spends.filter(x=>x.t!==t);money.card=(money.card||[]).filter(x=>x.t!==t);keep();render()});
+
 // one-time move of existing entries to the payment month
 function migrate(){
   if(money.v)return;
@@ -310,6 +379,31 @@ function migrate(){
 migrate();
 render();
 if(cfg)sync();
+</script>
+<nav id="tabs"></nav>
+<script>
+(()=>{
+const q=s=>document.querySelector(s),box=id=>document.getElementById(id).closest('.box');
+const groups={
+  Home:[q('header'),box('safe'),box('cols')],
+  Loans:[q('#chips'),q('#payAll').parentNode,q('#list'),box('pie'),box('test'),q('#add')],
+  Spends:[box('spTotal')],
+  Savings:[box('saved')],
+  More:[q('.foot'),q('#conn').parentNode]
+};
+function show(t){
+  if(!groups[t])t='Home';
+  for(const k in groups)groups[k].forEach(el=>el.classList.toggle('off',k!==t));
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.textContent===t));
+  try{localStorage.setItem('dues.tab',t)}catch{}
+  scrollTo(0,0);
+}
+document.getElementById('tabs').innerHTML=Object.keys(groups).map(k=>'<button>'+k+'</button>').join('');
+document.getElementById('spend').addEventListener('click',()=>show('Spends'));
+document.getElementById('tabs').onclick=e=>{if(e.target.tagName==='BUTTON')show(e.target.textContent)};
+let last;try{last=localStorage.getItem('dues.tab')}catch{}
+show(last);
+})();
 </script>
 </body>
 </html>
